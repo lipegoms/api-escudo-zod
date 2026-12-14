@@ -6,7 +6,7 @@ const prisma = require('../config/prisma');
 // Listar cursos com alunos matriculados
 const listarCursos = async (req, res) => {
     try {
-        const cursos =  await prisma.curso.findMany({ include: { alunos: true } });
+        const cursos =  await prisma.curso.findMany({ include: { alunos: {omit: { senha: true }} } });
         res.status(200).json(cursos);
     } catch (erro) {
         res.status(500).json({erro: "Erro ao buscar cursos"});
