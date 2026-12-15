@@ -1,40 +1,65 @@
 // Importação
 const prisma = require('../config/prisma');
 const bcrypt = require('bcryptjs');
+const jwt = require('jsonwebtoken');
+
+// ================== FUNÇÕES ==================
+
+// Resposta padrão para ID inválido na URL
+const idInvalido = (res) =>
+    res.status(400).json({
+        sucesso: false,
+        erro: 'O ID informado na URL deve ser um número inteiro positivo.',
+        codigo: 'ID_INVALIDO',
+    });
+
+// Resposta padrão para registro inexistente
+const naoEncontrado = (res) =>
+    res.status(404).json({
+        sucesso: false,
+        erro: 'Aluno não encontrado.',
+        codigo: 'NAO_ENCONTRADO',
+    });
 
 // ================== HANDLERS DE ALUNOS ==================
 
 // Listar alunos
-const listarAlunos = async (req, res) => {
+const listarAlunos = async (req, res, next) => {
     try {
         const alunos = await prisma.aluno.findMany({ include: { curso: true }, omit: { senha: true } });
         res.status(200).json(alunos);
     } catch (erro) {
-        res.status(500).json({erro: "Erro ao listar alunos"});
+        next(erro);
     }
 };
 
 // Buscar aluno por ID
-const buscarAlunoPorId = async (req, res) => {
+const buscarAlunoPorId = async (req, res, next) => {
     try {
+        // Recebendo e verificando ID
+        const id = Number(req.params.id); 
+        if (!Number.isInteger(id) || id <= 0) { 
+            return idInvalido(res);
+        }
+
         const aluno = await prisma.aluno.findUnique({ 
-            where: { id: Number(req.params.id) }, 
+            where: { id }, 
             include: { curso: true },
             omit: { senha: true }
         });
 
         if (!aluno){
-            return res.status(404).json({erro: "Aluno não encontrado"})
+            return res.status(404).json({erro: "Aluno não encontrado"});
         }
 
         res.status(201).json(aluno);
     } catch (erro) {
-        res.status(500).json({erro: "Erro ao buscar aluno"});
+        next(erro);
     }
 };
 
 // Criar Aluno
-const criarAluno = async (req, res) => {
+const criarAluno = async (req, res, next) => {
     try {
         const { nome, idade, email, senha, telefone, cursoId } = req.body;
         const senhaHash = await bcrypt.hash(senha, 10);
@@ -51,19 +76,39 @@ const criarAluno = async (req, res) => {
         if(erro.code === 'P2002'){
             return res.status(400).json({erro: "O email está duplicado"});
         }
-        res.status(500).json({erro: "Erro ao criar aluno"});
+        next(erro);
     }
 };
 
 // Atualizar aluno
-const atualizarAluno = async (req, res) => {
+const atualizarAluno = async (req, res, next) => {
     try {
-        const alunoAtualizado = await prisma.aluno.update({ 
-            where: { id: Number(req.params.id) }, 
-            data: req.body, 
-            include: { curso: true } 
-        });
+        // Recebendo e verificando ID
+        const id = Number(req.params.id); 
+        if (!Number.isInteger(id) || id <= 0) { 
+            return idInvalido(res);
+        }
 
+        //Verificando se existe registro
+        const existente = await prisma.aluno.findUnique({
+            where: { id }
+        });
+        if (!existente) {
+            return naoEncontrado(res);
+        }
+
+        const dados = { ...req.body };
+        // Só criptografa se uma NOVA senha foi enviada; senão a senha atual é preservada
+        if (dados.senha) {
+            dados.senha = await bcrypt.hash(dados.senha, 10);
+        }
+
+        const alunoAtualizado = await prisma.aluno.update({
+            where: { id },
+            data: dados,
+            omit: { senha: true },
+            include: { curso: true },
+        });
         res.status(200).json(alunoAtualizado);
 
     } catch (erro) {
@@ -76,25 +121,44 @@ const atualizarAluno = async (req, res) => {
         if(erro.code === 'P2003'){
             return res.status(400).json({erro: "O cursoId informado não existe"});
         }
-        res.status(500).json({erro: "Erro ao atualizar aluno"});
+        next(erro);
     }
 };
 
 // Deletar aluno
-const deletarAluno = async (req, res) => {
+const deletarAluno = async (req, res, next) => {
     try {
-        await prisma.aluno.delete({ where: { id: Number(req.params.id) } });
+        // Recebendo e verificando ID
+        const id = Number(req.params.id);
+        if (!Number.isInteger(id) || id <= 0) { 
+            return idInvalido(res);
+        }
+
+        // Verificando se existe registro
+        const existente = await prisma.aluno.findUnique({
+            where: { id }
+        });
+        if (!existente) {
+            return naoEncontrado(res);
+        }
+        
+        // Deletando aluno
+        await prisma.aluno.delete({ 
+            where: { id } 
+        });
+
         res.status(200).json({mensagem: "Aluno removido com sucesso"});
+
     } catch (erro) {
         if(erro.code === 'P2025'){
             return res.status(404).json({erro: "Aluno não encontrado"});
         }
-        res.status(500).json({erro: "Erro ao deletar aluno"});
+        next(erro);
     }
 };
 
 // Verificando login
-const verificarLogin = async (req, res) => {
+const verificarLogin = async (req, res, next) => {
     const { email, senha } = req.body;
     try {
         const aluno = await prisma.aluno.findUnique({ where: { email } });
@@ -110,10 +174,21 @@ const verificarLogin = async (req, res) => {
             return res.status(401).json({ erro: "E-mail ou senha inválidos." });
         }
 
-        res.status(200).json({ mensagem: `Login autorizado! Bem-vindo(a), ${aluno.nome}.` });
+        // Gerando token
+        const token = jwt.sign( 
+                { id: aluno.id, email: aluno.email },
+                process.env.JWT_SECRET, 
+                { expiresIn: '1h' } 
+            );
+            
+        res.status(200).json({ 
+            sucesso: true, 
+            mensagem: `Bem-vindo(a), ${aluno.nome}!`, 
+            token
+            });
 
     } catch (erro) {
-        res.status(500).json({ erro: "Erro interno ao verificar login." });
+        next(erro);
     }
 };
 

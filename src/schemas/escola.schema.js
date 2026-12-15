@@ -14,4 +14,8 @@ const alunoSchema = z.object({
     cursoId: z.number().int().positive("Informe um ID de curso válido")
 });
 
-module.exports = { cursoSchema, alunoSchema };
+const loginSchema = z.object({ email: z.string().email(), senha: z.string().min(6) })
+
+const alunoAtualizacaoParcialSchema = alunoSchema.partial();
+
+module.exports = { cursoSchema, alunoSchema, alunoAtualizacaoParcialSchema, loginSchema };
